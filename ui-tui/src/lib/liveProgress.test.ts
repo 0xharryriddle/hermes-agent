@@ -33,6 +33,36 @@ describe('tool shelf helpers', () => {
       )
     ).toEqual({ kind: 'trail', role: 'system', text: '', thinking: 'plan', tools: ['one ✓', 'two ✓'] })
   })
+
+  it('preserves parallel tool details when merging shelves', () => {
+    expect(
+      mergeToolShelfInto(
+        {
+          kind: 'trail',
+          role: 'system',
+          text: '',
+          toolDetails: [{ argsText: '{"a":1}', toolId: 'one' }],
+          tools: ['one ✓']
+        },
+        {
+          kind: 'trail',
+          role: 'system',
+          text: '',
+          toolDetails: [{ resultText: 'full result', toolId: 'two' }],
+          tools: ['two ✓']
+        }
+      )
+    ).toEqual({
+      kind: 'trail',
+      role: 'system',
+      text: '',
+      toolDetails: [
+        { argsText: '{"a":1}', toolId: 'one' },
+        { resultText: 'full result', toolId: 'two' }
+      ],
+      tools: ['one ✓', 'two ✓']
+    })
+  })
 })
 
 describe('appendToolShelfMessage', () => {

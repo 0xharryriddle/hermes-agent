@@ -35,7 +35,8 @@ import type {
   SectionVisibility,
   SubagentNode,
   SubagentProgress,
-  ThinkingMode
+  ThinkingMode,
+  ToolCallDetail
 } from '../types.js'
 
 const THINK: BrailleSpinnerName[] = ['helix', 'breathe', 'orbit', 'dna', 'waverows', 'snake', 'pulse']
@@ -681,6 +682,7 @@ export const Thinking = memo(function Thinking({
 interface Group {
   color: string
   content: ReactNode
+  detail?: ToolCallDetail
   details: DetailRow[]
   key: string
   label: string
@@ -699,6 +701,7 @@ export const ToolTrail = memo(function ToolTrail({
   subagents = [],
   t,
   tools = [],
+  toolDetails,
   toolTokens,
   trail = [],
   activity = []
@@ -715,6 +718,7 @@ export const ToolTrail = memo(function ToolTrail({
   subagents?: SubagentProgress[]
   t: Theme
   tools?: ActiveTool[]
+  toolDetails?: ToolCallDetail[]
   toolTokens?: number
   trail?: string[]
   activity?: ActivityItem[]
@@ -742,6 +746,7 @@ export const ToolTrail = memo(function ToolTrail({
   const [openSubagents, setOpenSubagents] = useState(visible.subagents === 'expanded')
   const [deepSubagents, setDeepSubagents] = useState(visible.subagents === 'expanded')
   const [openMeta, setOpenMeta] = useState(visible.activity === 'expanded')
+  const [expandedToolRows, setExpandedToolRows] = useState<ReadonlySet<string>>(() => new Set())
 
   useEffect(() => {
     if (!tools.length || (visible.tools !== 'expanded' && !openTools)) {
@@ -791,6 +796,52 @@ export const ToolTrail = memo(function ToolTrail({
   const meta: DetailRow[] = []
   const pushDetail = (row: DetailRow) => (groups.at(-1)?.details ?? meta).push(row)
 
+  const toggleToolRow = (key: string) =>
+    setExpandedToolRows(current => {
+      const next = new Set(current)
+
+      if (next.has(key)) {
+        next.delete(key)
+      } else {
+        next.add(key)
+      }
+
+      return next
+    })
+
+  const expandedDetailRows = (group: Group): DetailRow[] => {
+    const detail = group.detail
+
+    if (!detail) {
+      return []
+    }
+
+    const rows: DetailRow[] = []
+
+    if (detail.argsText?.trim()) {
+      rows.push({ color: t.color.muted, content: `Args:\n${detail.argsText.trim()}`, dimColor: true, key: `${group.key}-full-args` })
+    }
+
+    if (detail.errorText?.trim()) {
+      rows.push({ color: t.color.error, content: `Error:\n${detail.errorText.trim()}`, key: `${group.key}-full-error` })
+    } else if (detail.resultText?.trim()) {
+      rows.push({
+        color: t.color.muted,
+        content: `Result:\n${detail.resultText.trim()}`,
+        dimColor: true,
+        key: `${group.key}-full-result`
+      })
+    }
+
+    rows.push({
+      color: t.color.accent,
+      content: '[Show less]',
+      key: `${group.key}-show-less`
+    })
+
+    return rows
+  }
+
   for (const [i, line] of trail.entries()) {
     const parsed = parseToolTrailResultLine(line)
 
@@ -798,6 +849,7 @@ export const ToolTrail = memo(function ToolTrail({
       groups.push({
         color: parsed.mark === '✗' ? t.color.error : t.color.text,
         content: parsed.call,
+        detail: toolDetails?.find(detail => detail.line === line) ?? toolDetails?.[i],
         details: [],
         key: `tr-${i}`,
         label: parsed.call
@@ -856,6 +908,7 @@ export const ToolTrail = memo(function ToolTrail({
       color: t.color.text,
       key: tool.id,
       label,
+      detail: tool.verboseArgs ? { argsText: tool.verboseArgs, toolId: tool.id } : undefined,
       details: tool.verboseArgs
         ? [
             {
@@ -1073,6 +1126,9 @@ export const ToolTrail = memo(function ToolTrail({
             const branch: TreeBranch = index === groups.length - 1 ? 'last' : 'mid'
             const childRails = nextTreeRails(rails, branch)
             const hasInlineSubagents = inlineDelegateKey === group.key
+            const expanded = expandedToolRows.has(group.key)
+            const expandable = Boolean(group.detail?.argsText || group.detail?.errorText || group.detail?.resultText)
+            const detailRows = expanded && expandable ? expandedDetailRows(group) : group.details
             // Surface the /agents hint the moment a delegate group appears —
             // while it's still in-flight and before any subagent has
             // registered — so users can open the live monitor immediately.
@@ -1084,23 +1140,37 @@ export const ToolTrail = memo(function ToolTrail({
                   branch={branch}
                   color={group.color}
                   content={
-                    <>
-                      <Text color={t.color.accent}>● </Text>
+                    <Box onClick={() => expandable && toggleToolRow(group.key)}>
+                      <Text color={t.color.accent}>{expandable ? (expanded ? '▾ ' : '▸ ') : '● '}</Text>
                       {toolLabel(group)}
+                      {expandable && !expanded ? (
+                        <Text color={t.color.statusFg} dim>
+                          {'  (click to expand)'}
+                        </Text>
+                      ) : null}
                       {isDelegateGroup ? (
                         <Text color={t.color.statusFg} dim>
                           {'  (/agents to monitor)'}
                         </Text>
                       ) : null}
-                    </>
+                    </Box>
                   }
                   rails={rails}
                   t={t}
                 />
-                {group.details.map((detail, detailIndex) => (
+                {detailRows.map((detail, detailIndex) => (
                   <Detail
                     {...detail}
-                    branch={detailIndex === group.details.length - 1 && !hasInlineSubagents ? 'last' : 'mid'}
+                    branch={detailIndex === detailRows.length - 1 && !hasInlineSubagents ? 'last' : 'mid'}
+                    content={
+                      detail.key.endsWith('-show-less') ? (
+                        <Box onClick={() => toggleToolRow(group.key)}>
+                          <Text color={t.color.accent}>{detail.content}</Text>
+                        </Box>
+                      ) : (
+                        detail.content
+                      )
+                    }
                     key={detail.key}
                     rails={childRails}
                     t={t}

@@ -17,7 +17,7 @@ import {
   sameToolTrailGroup,
   toolTrailLabel
 } from '../lib/text.js'
-import type { ActiveTool, ActivityItem, Msg, SubagentProgress, TodoItem } from '../types.js'
+import type { ActiveTool, ActivityItem, Msg, SubagentProgress, TodoItem, ToolCallDetail } from '../types.js'
 
 import { resetFlowOverlays } from './overlayStore.js'
 import { pushSnapshot } from './spawnHistoryStore.js'
@@ -117,6 +117,7 @@ class TurnController {
   protocolWarned = false
   reasoningText = ''
   segmentMessages: Msg[] = []
+  pendingSegmentToolDetails: ToolCallDetail[] = []
   pendingSegmentTools: string[] = []
   statusTimer: Timer = null
   toolTokenAcc = 0
@@ -167,10 +168,12 @@ class TurnController {
     this.activeTools = []
     this.streamTimer = clear(this.streamTimer)
     this.bufRef = ''
+    this.pendingSegmentToolDetails = []
     this.pendingSegmentTools = []
     this.segmentMessages = []
 
     patchTurnState({
+      streamPendingToolDetails: [],
       streamPendingTools: [],
       streamSegments: [],
       streaming: '',
@@ -190,6 +193,7 @@ class TurnController {
 
     const segments = this.segmentMessages
     const partial = this.bufRef.trimStart()
+    const toolDetails = this.pendingSegmentToolDetails
     const tools = this.pendingSegmentTools
 
     // Drain streaming/segment state off the nanostore before writing the
@@ -212,6 +216,7 @@ class TurnController {
       appendMessage({
         role: 'assistant',
         text: partial ? `${partial}\n\n*[interrupted]*` : '*[interrupted]*',
+        ...(toolDetails.length && { toolDetails }),
         ...(tools.length && { tools })
       })
     } else {
@@ -292,6 +297,7 @@ class TurnController {
       role: split.text ? 'assistant' : 'system',
       text: split.text,
       ...(!split.text && { kind: 'trail' as const }),
+      ...(this.pendingSegmentToolDetails.length && { toolDetails: this.pendingSegmentToolDetails }),
       ...(this.pendingSegmentTools.length && { tools: this.pendingSegmentTools })
     }
 
@@ -301,9 +307,15 @@ class TurnController {
       this.pushSegment(msg)
     }
 
+    this.pendingSegmentToolDetails = []
     this.pendingSegmentTools = []
     this.bufRef = ''
-    patchTurnState({ streamPendingTools: [], streamSegments: this.segmentMessages, streaming: '' })
+    patchTurnState({
+      streamPendingToolDetails: [],
+      streamPendingTools: [],
+      streamSegments: this.segmentMessages,
+      streaming: ''
+    })
   }
 
   pulseReasoningStreaming() {
@@ -337,6 +349,7 @@ class TurnController {
       kind: 'trail',
       role: 'system',
       text: '',
+      toolDetails: this.pendingSegmentToolDetails,
       tools: this.pendingSegmentTools
     })
 
@@ -345,13 +358,14 @@ class TurnController {
     }
 
     this.segmentMessages = next
+    this.pendingSegmentToolDetails = []
     this.pendingSegmentTools = []
-    patchTurnState({ streamPendingTools: [], streamSegments: this.segmentMessages })
+    patchTurnState({ streamPendingToolDetails: [], streamPendingTools: [], streamSegments: this.segmentMessages })
 
     return true
   }
 
-  pushInlineDiffSegment(diffText: string, tools: string[] = []) {
+  pushInlineDiffSegment(diffText: string, tools: string[] = [], toolDetails: ToolCallDetail[] = []) {
     // Strip CLI chrome the gateway emits before the unified diff (e.g. a
     // leading "┊ review diff" header written by `_emit_inline_diff` for the
     // terminal printer). That header only makes sense as stdout dressing,
@@ -380,7 +394,13 @@ class TurnController {
 
     this.segmentMessages = [
       ...this.segmentMessages,
-      { kind: 'diff', role: 'assistant', text: block, ...(tools.length && { tools }) }
+      {
+        kind: 'diff',
+        role: 'assistant',
+        text: block,
+        ...(toolDetails.length && { toolDetails }),
+        ...(tools.length && { tools })
+      }
     ]
     patchTurnState({ streamSegments: this.segmentMessages })
   }
@@ -423,6 +443,7 @@ class TurnController {
     this.idle()
     this.clearReasoning()
     this.clearStatusTimer()
+    this.pendingSegmentToolDetails = []
     this.pendingSegmentTools = []
     this.segmentMessages = []
     this.turnTools = []
@@ -444,15 +465,24 @@ class TurnController {
     const existingReasoning = this.reasoningText.trim() || String(payload.reasoning ?? '').trim()
     const savedReasoning = [existingReasoning, existingReasoning ? '' : split.reasoning].filter(Boolean).join('\n\n')
     const savedToolTokens = this.toolTokenAcc
+    let toolDetails = this.pendingSegmentToolDetails
     let tools = this.pendingSegmentTools
     const last = this.segmentMessages[this.segmentMessages.length - 1]
 
     if (tools.length && isToolShelfMessage(last)) {
+      const mergedToolDetails = [...(last.toolDetails ?? []), ...toolDetails]
+
       this.segmentMessages = [
         ...this.segmentMessages.slice(0, -1),
-        { ...last, tools: [...(last.tools ?? []), ...tools] }
+        {
+          ...last,
+          ...(mergedToolDetails.length && { toolDetails: mergedToolDetails }),
+          tools: [...(last.tools ?? []), ...tools]
+        }
       ]
+      this.pendingSegmentToolDetails = []
       this.pendingSegmentTools = []
+      toolDetails = []
       tools = []
     }
 
@@ -481,6 +511,7 @@ class TurnController {
       thinking: finalThinking || undefined,
       thinkingTokens: finalThinking ? estimateTokensRough(finalThinking) : undefined,
       toolTokens: savedToolTokens || undefined,
+      ...(toolDetails.length && { toolDetails }),
       ...(tools.length && { tools })
     }
 
@@ -596,9 +627,14 @@ class TurnController {
     }
 
     this.recordTodos(todos)
-    const line = this.completeTool(toolId, fallbackName, error, summary, duration, resultText)
+    const completed = this.completeTool(toolId, fallbackName, error, summary, duration, resultText)
 
-    this.pendingSegmentTools = [...this.pendingSegmentTools, line]
+    this.pendingSegmentTools = [...this.pendingSegmentTools, completed.line]
+
+    if (completed.detail) {
+      this.pendingSegmentToolDetails = [...this.pendingSegmentToolDetails, completed.detail]
+    }
+
     this.flushPendingToolsIntoLastSegment()
     this.publishToolState()
   }
@@ -616,7 +652,8 @@ class TurnController {
     }
 
     this.flushStreamingSegment()
-    this.pushInlineDiffSegment(diffText, [this.completeTool(toolId, fallbackName, error, '', duration, resultText)])
+    const completed = this.completeTool(toolId, fallbackName, error, '', duration, resultText)
+    this.pushInlineDiffSegment(diffText, [completed.line], completed.detail ? [completed.detail] : [])
     this.publishToolState()
   }
 
@@ -655,11 +692,26 @@ class TurnController {
 
     this.turnTools = next.slice(-TRAIL_LIMIT)
 
-    return line
+    const detailText = error || resultText || summary || ''
+    const detailDuration = duration ?? fallbackDuration
+
+    const detail =
+      done?.verboseArgs || detailText
+        ? {
+            ...(done?.verboseArgs && { argsText: done.verboseArgs }),
+            ...(detailDuration !== undefined ? { durationSeconds: detailDuration } : {}),
+            ...(error ? { errorText: error } : detailText ? { resultText: detailText } : {}),
+            line,
+            toolId
+          }
+        : undefined
+
+    return { detail, line }
   }
 
   private publishToolState() {
     patchTurnState({
+      streamPendingToolDetails: this.pendingSegmentToolDetails,
       streamPendingTools: this.pendingSegmentTools,
       tools: this.activeTools,
       turnTrail: this.turnTools
@@ -715,6 +767,7 @@ class TurnController {
     this.interrupted = false
     this.lastStatusNote = ''
     this.activeReasoningText = ''
+    this.pendingSegmentToolDetails = []
     this.pendingSegmentTools = []
     this.protocolWarned = false
     this.reasoningSegmentIndex = null
@@ -772,11 +825,22 @@ class TurnController {
     this.activeReasoningText = ''
     this.reasoningSegmentIndex = null
     this.turnTools = []
+    this.pendingSegmentToolDetails = []
+    this.pendingSegmentTools = []
     this.toolTokenAcc = 0
     this.interrupted = false
     this.persistedToolLabels.clear()
     patchUiState({ busy: true })
-    patchTurnState({ activity: [], outcome: '', subagents: [], toolTokens: 0, tools: [], turnTrail: [] })
+    patchTurnState({
+      activity: [],
+      outcome: '',
+      streamPendingToolDetails: [],
+      streamPendingTools: [],
+      subagents: [],
+      toolTokens: 0,
+      tools: [],
+      turnTrail: []
+    })
   }
 
   upsertSubagent(

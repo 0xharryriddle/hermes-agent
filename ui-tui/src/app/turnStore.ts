@@ -2,7 +2,7 @@ import { atom } from 'nanostores'
 import { useSyncExternalStore } from 'react'
 
 import { isTodoDone } from '../lib/liveProgress.js'
-import type { ActiveTool, ActivityItem, Msg, SubagentProgress, TodoItem } from '../types.js'
+import type { ActiveTool, ActivityItem, Msg, SubagentProgress, TodoItem, ToolCallDetail } from '../types.js'
 
 const buildTurnState = (): TurnState => ({
   activity: [],
@@ -11,6 +11,7 @@ const buildTurnState = (): TurnState => ({
   reasoningActive: false,
   reasoningStreaming: false,
   reasoningTokens: 0,
+  streamPendingToolDetails: [],
   streamPendingTools: [],
   streamSegments: [],
   streaming: '',
@@ -73,6 +74,7 @@ export interface TurnState {
   reasoningActive: boolean
   reasoningStreaming: boolean
   reasoningTokens: number
+  streamPendingToolDetails: ToolCallDetail[]
   streamPendingTools: string[]
   streamSegments: Msg[]
   streaming: string

@@ -244,6 +244,55 @@ describe('createGatewayEventHandler', () => {
     expect(appended[1]).toMatchObject({ role: 'assistant', text: 'final answer' })
   })
 
+  it('keeps full verbose tool args and results as expandable trail metadata', () => {
+    const appended: Msg[] = []
+    const onEvent = createGatewayEventHandler(buildCtx(appended))
+
+    onEvent({
+      payload: {
+        args_text: '{"command":"python3 - <<PY\\nprint(123)\\nPY"}',
+        context: 'python script',
+        name: 'execute_code',
+        tool_id: 'tool-verbose'
+      },
+      type: 'tool.start'
+    } as any)
+    onEvent({
+      payload: {
+        duration_s: 1.25,
+        result_text: 'line one\\nline two\\nline three',
+        summary: 'short summary',
+        tool_id: 'tool-verbose'
+      },
+      type: 'tool.complete'
+    } as any)
+
+    expect(getTurnState().streamPendingTools[0]).toContain('Execute Code')
+    expect(getTurnState().streamPendingToolDetails).toEqual([
+      {
+        argsText: '{"command":"python3 - <<PY\\nprint(123)\\nPY"}',
+        durationSeconds: 1.25,
+        line: getTurnState().streamPendingTools[0],
+        resultText: 'line one\\nline two\\nline three',
+        toolId: 'tool-verbose'
+      }
+    ])
+
+    onEvent({ payload: { text: 'final answer' }, type: 'message.complete' } as any)
+
+    expect(appended[0]?.toolDetails).toEqual([
+      {
+        argsText: '{"command":"python3 - <<PY\\nprint(123)\\nPY"}',
+        durationSeconds: 1.25,
+        line: appended[0]?.tools?.[0],
+        resultText: 'line one\\nline two\\nline three',
+        toolId: 'tool-verbose'
+      }
+    ])
+    expect(appended[0]?.toolDetails?.[0]?.resultText).toBe('line one\\nline two\\nline three')
+    expect(appended[1]).toMatchObject({ role: 'assistant', text: 'final answer' })
+  })
+
   it('groups sequential completed tools into one trail when the turn completes', () => {
     const appended: Msg[] = []
     const onEvent = createGatewayEventHandler(buildCtx(appended))

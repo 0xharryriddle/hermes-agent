@@ -6,6 +6,15 @@ export interface ActiveTool {
   startedAt?: number
 }
 
+export interface ToolCallDetail {
+  argsText?: string
+  durationSeconds?: number
+  errorText?: string
+  line?: string
+  resultText?: string
+  toolId: string
+}
+
 export interface TodoItem {
   content: string
   id: string
@@ -117,6 +126,7 @@ export interface Msg {
   text: string
   thinking?: string
   thinkingTokens?: number
+  toolDetails?: ToolCallDetail[]
   toolTokens?: number
   tools?: string[]
   todos?: TodoItem[]

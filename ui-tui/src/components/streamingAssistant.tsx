@@ -24,6 +24,7 @@ export const StreamingAssistant = memo(function StreamingAssistant({
   const ui = useStore($uiState)
   const streamSegments = useTurnSelector(state => state.streamSegments)
   const streamPendingTools = useTurnSelector(state => state.streamPendingTools)
+  const streamPendingToolDetails = useTurnSelector(state => state.streamPendingToolDetails)
   const streaming = useTurnSelector(state => state.streaming)
   const activeTools = useTurnSelector(state => state.tools)
   const showStreamingArea = Boolean(streaming)
@@ -70,6 +71,7 @@ export const StreamingAssistant = memo(function StreamingAssistant({
           msg={{
             role: 'assistant',
             text: streaming,
+            ...(streamPendingToolDetails.length && { toolDetails: streamPendingToolDetails }),
             ...(streamPendingTools.length && { tools: streamPendingTools })
           }}
           sections={sections}
@@ -83,7 +85,13 @@ export const StreamingAssistant = memo(function StreamingAssistant({
           compact={compact}
           detailsMode={detailsMode}
           detailsModeCommandOverride={detailsModeCommandOverride}
-          msg={{ kind: 'trail', role: 'system', text: '', tools: streamPendingTools }}
+          msg={{
+            kind: 'trail',
+            role: 'system',
+            text: '',
+            ...(streamPendingToolDetails.length && { toolDetails: streamPendingToolDetails }),
+            tools: streamPendingTools
+          }}
           sections={sections}
           t={ui.theme}
         />

@@ -74,6 +74,7 @@ export const MessageLine = memo(function MessageLine({
           reasoningTokens={msg.thinkingTokens}
           sections={sections}
           t={t}
+          toolDetails={msg.toolDetails}
           tools={tools}
           toolTokens={msg.toolTokens}
           trail={msg.tools ?? []}
@@ -191,6 +192,7 @@ export const MessageLine = memo(function MessageLine({
             reasoningTokens={msg.thinkingTokens}
             sections={sections}
             t={t}
+            toolDetails={msg.toolDetails}
             toolTokens={msg.toolTokens}
             trail={msg.tools}
           />
